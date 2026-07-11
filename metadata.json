@@ -1,0 +1,6 @@
+{
+  "name": "Boss Elite Scheduler & Optimizer",
+  "description": "An elite personal scheduler, spine-health tracker, and Sensei Vision AI life guide designed for maximum productivity and recovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
