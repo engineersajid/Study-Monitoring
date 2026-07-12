@@ -144,7 +144,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       // Clean up any old running alarm
       if (alarmIntervalRef.current) clearInterval(alarmIntervalRef.current);
       if (audioCtxRef.current) {
-        audioCtxRef.current.close();
+        try { audioCtxRef.current.close(); } catch (e) {}
         audioCtxRef.current = null;
       }
 
@@ -152,49 +152,70 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       const audioCtx = new AudioContextClass();
       audioCtxRef.current = audioCtx;
 
-      // Play a rhythmic ring-ring alarm
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+
+      // Play a gorgeous, peaceful bell arpeggio cascade
       let count = 0;
       const playPulse = () => {
-        if (count >= 30) { // Stop after 30 beats (around 30 seconds)
+        if (count >= 12) { // Stop after 12 cycles (~36 seconds)
           stopLoudAlarm();
           return;
         }
-        
-        const playBeep = (delay: number, frequency: number, duration: number) => {
-          if (!audioCtxRef.current || audioCtxRef.current.state === "closed") return;
-          
-          const osc = audioCtx.createOscillator();
-          const gainNode = audioCtx.createGain();
-          
-          osc.type = "sawtooth";
-          osc.frequency.setValueAtTime(frequency, audioCtx.currentTime + delay);
-          
-          const filter = audioCtx.createBiquadFilter();
-          filter.type = "bandpass";
-          filter.frequency.setValueAtTime(frequency, audioCtx.currentTime + delay);
-          filter.Q.setValueAtTime(2.0);
 
-          gainNode.gain.setValueAtTime(0, audioCtx.currentTime + delay);
-          gainNode.gain.linearRampToValueAtTime(0.25, audioCtx.currentTime + delay + 0.02);
-          gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + duration);
-          
-          osc.connect(filter);
-          filter.connect(gainNode);
-          gainNode.connect(audioCtx.destination);
-          
-          osc.start(audioCtx.currentTime + delay);
-          osc.stop(audioCtx.currentTime + delay + duration);
+        const playBeautifulBell = (delay: number, frequency: number, duration: number, volume: number) => {
+          if (!audioCtxRef.current || audioCtxRef.current.state === "closed") return;
+          const ctx = audioCtxRef.current;
+
+          // Resume if suspended
+          if (ctx.state === "suspended") {
+            ctx.resume();
+          }
+
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          const gainNode = ctx.createGain();
+
+          osc1.type = "triangle"; // Warm primary tone
+          osc1.frequency.setValueAtTime(frequency, ctx.currentTime + delay);
+
+          osc2.type = "sine"; // Sparkling overtone
+          osc2.frequency.setValueAtTime(frequency * 2, ctx.currentTime + delay);
+
+          gainNode.gain.setValueAtTime(0, ctx.currentTime + delay);
+          gainNode.gain.linearRampToValueAtTime(volume, ctx.currentTime + delay + 0.015);
+          gainNode.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + delay + duration);
+
+          osc1.connect(gainNode);
+          osc2.connect(gainNode);
+
+          const filter = ctx.createBiquadFilter();
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(frequency * 3.5, ctx.currentTime + delay);
+
+          gainNode.connect(filter);
+          filter.connect(ctx.destination);
+
+          osc1.start(ctx.currentTime + delay);
+          osc1.stop(ctx.currentTime + delay + duration + 0.1);
+
+          osc2.start(ctx.currentTime + delay);
+          osc2.stop(ctx.currentTime + delay + duration + 0.1);
         };
 
-        // Rhythmic alarm double beep: "Beep Beep"
-        playBeep(0, 880, 0.2);
-        playBeep(0.25, 880, 0.2);
-        
+        // Elegant bell arpeggio cascade melody: E5 -> B5 -> C6 -> E6 -> G5
+        playBeautifulBell(0.0, 659.25, 1.8, 0.12);   // E5 (659.25 Hz)
+        playBeautifulBell(0.2, 987.77, 1.8, 0.10);   // B5 (987.77 Hz)
+        playBeautifulBell(0.4, 1046.50, 2.0, 0.12);  // C6 (1046.50 Hz)
+        playBeautifulBell(0.6, 1318.51, 2.2, 0.08);  // E6 (1318.51 Hz)
+        playBeautifulBell(0.9, 783.99, 1.8, 0.10);   // G5 (783.99 Hz)
+
         count++;
       };
 
       playPulse();
-      alarmIntervalRef.current = setInterval(playPulse, 1000);
+      alarmIntervalRef.current = setInterval(playPulse, 3000); // Trigger melody every 3 seconds
     } catch (e) {
       console.warn("Could not start loud alarm:", e);
     }
@@ -423,7 +444,37 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     const interval = setInterval(() => {
       setCurrentTime(new Date());
     }, 1000);
-    return () => clearInterval(interval);
+
+    // Auto-unlock audio context on first user gesture
+    const unlockAudio = () => {
+      try {
+        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+        const ctx = new AudioContextClass();
+        if (ctx.state === "suspended") {
+          ctx.resume();
+        }
+        // play a silent node to warm up
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.01);
+      } catch (e) {
+        console.log("Audio warm up ignored:", e);
+      }
+      window.removeEventListener("click", unlockAudio);
+      window.removeEventListener("touchstart", unlockAudio);
+    };
+    window.addEventListener("click", unlockAudio);
+    window.addEventListener("touchstart", unlockAudio);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("click", unlockAudio);
+      window.removeEventListener("touchstart", unlockAudio);
+    };
   }, []);
 
   // Web Audio API custom synthesizer chime
