@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
 import { ScheduleItem, Language } from "../types";
 import { 
   X, Minimize2, Maximize2, Move, Bell, BellOff, Volume2, 
@@ -55,13 +56,6 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
   // Real-time states
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
-  const [isDragging, setIsDragging] = useState(false);
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
-
-  const [isResizing, setIsResizing] = useState(false);
-  const [resizeStart, setResizeStart] = useState({ clientX: 0, clientY: 0, startWidth: 330, startHeight: 230 });
-
-  const [lastNotifiedTask, setLastNotifiedTask] = useState<string | null>(null);
 
   // Time formatting helper
   const parseTimeToMinutes = (timeStr: string): number => {
@@ -123,6 +117,285 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   };
 
   const { active: activeTask, next: nextTask, minsLeft, minTimeDiff } = getActiveAndNextTask();
+
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+
+  const [isResizing, setIsResizing] = useState(false);
+  const [resizeStart, setResizeStart] = useState({ clientX: 0, clientY: 0, startWidth: 330, startHeight: 230 });
+
+  const [lastNotifiedTask, setLastNotifiedTask] = useState<string | null>(null);
+
+  // High-performance Alarm States & Refs
+  const [isAlarmPlaying, setIsAlarmPlaying] = useState<boolean>(false);
+  const alarmIntervalRef = useRef<any>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  // Picture-in-Picture (PiP) Window States & Refs
+  const [pipActive, setPipActive] = useState<boolean>(false);
+  const pipWindowRef = useRef<Window | null>(null);
+  const pipRootRef = useRef<any>(null);
+
+  const startLoudAlarm = () => {
+    if (!notificationsEnabled) return;
+    setIsAlarmPlaying(true);
+
+    try {
+      // Clean up any old running alarm
+      if (alarmIntervalRef.current) clearInterval(alarmIntervalRef.current);
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close();
+        audioCtxRef.current = null;
+      }
+
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      const audioCtx = new AudioContextClass();
+      audioCtxRef.current = audioCtx;
+
+      // Play a rhythmic ring-ring alarm
+      let count = 0;
+      const playPulse = () => {
+        if (count >= 30) { // Stop after 30 beats (around 30 seconds)
+          stopLoudAlarm();
+          return;
+        }
+        
+        const playBeep = (delay: number, frequency: number, duration: number) => {
+          if (!audioCtxRef.current || audioCtxRef.current.state === "closed") return;
+          
+          const osc = audioCtx.createOscillator();
+          const gainNode = audioCtx.createGain();
+          
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(frequency, audioCtx.currentTime + delay);
+          
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = "bandpass";
+          filter.frequency.setValueAtTime(frequency, audioCtx.currentTime + delay);
+          filter.Q.setValueAtTime(2.0);
+
+          gainNode.gain.setValueAtTime(0, audioCtx.currentTime + delay);
+          gainNode.gain.linearRampToValueAtTime(0.25, audioCtx.currentTime + delay + 0.02);
+          gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + duration);
+          
+          osc.connect(filter);
+          filter.connect(gainNode);
+          gainNode.connect(audioCtx.destination);
+          
+          osc.start(audioCtx.currentTime + delay);
+          osc.stop(audioCtx.currentTime + delay + duration);
+        };
+
+        // Rhythmic alarm double beep: "Beep Beep"
+        playBeep(0, 880, 0.2);
+        playBeep(0.25, 880, 0.2);
+        
+        count++;
+      };
+
+      playPulse();
+      alarmIntervalRef.current = setInterval(playPulse, 1000);
+    } catch (e) {
+      console.warn("Could not start loud alarm:", e);
+    }
+  };
+
+  const stopLoudAlarm = () => {
+    setIsAlarmPlaying(false);
+    if (alarmIntervalRef.current) {
+      clearInterval(alarmIntervalRef.current);
+      alarmIntervalRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try {
+        audioCtxRef.current.close();
+      } catch (e) { /* ignore */ }
+      audioCtxRef.current = null;
+    }
+  };
+
+  const handleLaunchPip = async () => {
+    if (!("documentPictureInPicture" in window)) {
+      alert(
+        language === "bn" 
+          ? "আপনার ব্রাউজারটি Document Picture-in-Picture API সমর্থন করে না। অনুগ্রহ করে গুগল ক্রোম, মাইক্রোসফট এজ বা অন্য কোনো আধুনিক ক্রোমিয়াম ব্রাউজার ব্যবহার করুন।"
+          : "Your browser does not support Document Picture-in-Picture API. Please use Google Chrome or Microsoft Edge on desktop."
+      );
+      return;
+    }
+
+    try {
+      if (pipWindowRef.current) {
+        pipWindowRef.current.close();
+        return;
+      }
+
+      const pipWindow = await (window as any).documentPictureInPicture.requestWindow({
+        width: 340,
+        height: 265,
+      });
+
+      pipWindowRef.current = pipWindow;
+      setPipActive(true);
+
+      // Copy stylesheets
+      [...document.styleSheets].forEach((styleSheet) => {
+        try {
+          const cssRules = [...styleSheet.cssRules].map((rule) => rule.cssText).join("");
+          const style = pipWindow.document.createElement("style");
+          style.textContent = cssRules;
+          pipWindow.document.head.appendChild(style);
+        } catch (e) {
+          if (styleSheet.href) {
+            const link = pipWindow.document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = styleSheet.href;
+            pipWindow.document.head.appendChild(link);
+          }
+        }
+      });
+
+      // Add container for react
+      const pipRootDiv = pipWindow.document.createElement("div");
+      pipRootDiv.id = "pip-root";
+      pipWindow.document.body.appendChild(pipRootDiv);
+      pipWindow.document.body.style.margin = "0";
+      pipWindow.document.body.style.backgroundColor = "#090d16"; // Slate 950
+
+      const root = createRoot(pipRootDiv);
+      pipRootRef.current = root;
+
+      pipWindow.addEventListener("pagehide", () => {
+        setPipActive(false);
+        pipWindowRef.current = null;
+        pipRootRef.current = null;
+      });
+
+      renderPipContent(root);
+    } catch (err) {
+      console.error("Failed to open Document PiP window:", err);
+    }
+  };
+
+  const renderPipContent = (rootInstance = pipRootRef.current) => {
+    if (!rootInstance) return;
+
+    rootInstance.render(
+      <div 
+        className="p-4 flex flex-col justify-between h-full text-slate-100 font-sans select-none" 
+        style={{ 
+          height: "100vh", 
+          boxSizing: "border-box",
+          backgroundColor: "#090d16",
+          backgroundImage: "radial-gradient(at top, #1e1b4b 0px, transparent 65%)",
+          fontFamily: "Inter, system-ui, sans-serif"
+        }}
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+          <div className="flex items-center space-x-1.5">
+            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-slate-400">
+              {language === "bn" ? "টাস্ক ট্র্যাকার (PiP)" : "Task Tracker (PiP)"}
+            </span>
+          </div>
+          <span className="text-[10px] font-mono font-bold text-slate-400 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
+            {currentTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </span>
+        </div>
+
+        <div className="my-3 flex-1 flex flex-col justify-center text-left">
+          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+            {language === "bn" ? "চলতি ফোকাস (Active Focus)" : "Active Objective"}
+          </span>
+          {activeTask ? (
+            <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-mono font-semibold text-indigo-400 bg-indigo-950/50 px-1.5 py-0.5 rounded border border-indigo-900/30">
+                  {activeTask.time}
+                </span>
+                <span className="text-[10px] font-mono text-emerald-400 font-black animate-pulse">
+                  {minsLeft}m {language === "bn" ? "বাকি" : "left"}
+                </span>
+              </div>
+              <h4 className="text-xs font-black text-white leading-snug line-clamp-2">{activeTask.title}</h4>
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-slate-950/40 border border-slate-800/40 border-dashed text-center">
+              <span className="text-xs text-slate-500 italic">{translations.noActiveTask}</span>
+            </div>
+          )}
+        </div>
+
+        {nextTask && (
+          <div className="mb-3 text-left">
+            <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+              {language === "bn" ? "পরবর্তী কাজ (Up Next)" : "Next Up"}
+            </span>
+            <div className="px-2.5 py-1.5 rounded-lg bg-slate-950/20 border border-slate-800/50 flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300 truncate max-w-[190px]">{nextTask.title}</span>
+              <span className="text-[9px] font-mono text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.2 rounded font-bold">+{minTimeDiff}m</span>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between pt-2.5 border-t border-slate-800">
+          {isAlarmPlaying ? (
+            <button
+              onClick={() => {
+                stopLoudAlarm();
+                setTimeout(() => renderPipContent(), 50);
+              }}
+              className="w-full py-2 rounded-xl bg-rose-600 text-white font-black text-xs animate-bounce shadow-lg shadow-rose-600/30 flex items-center justify-center space-x-1 cursor-pointer"
+              style={{ border: "none" }}
+            >
+              <span>🔔 {language === "bn" ? "অ্যালার্ম বন্ধ করুন" : "Silence Alarm"}</span>
+            </button>
+          ) : (
+            <div className="flex items-center justify-between w-full">
+              <span className="text-[9px] text-slate-500 font-mono italic">
+                {language === "bn" ? "অনান্য অ্যাপের ওপরে ভাসমান থাকবে" : "Always floats on top of screen"}
+              </span>
+              <button
+                onClick={() => {
+                  if (pipWindowRef.current) {
+                    pipWindowRef.current.close();
+                  }
+                }}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-300 cursor-pointer"
+                style={{ border: "none" }}
+              >
+                {language === "bn" ? "বন্ধ" : "Close PiP"}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  useEffect(() => {
+    if (pipActive && pipRootRef.current) {
+      renderPipContent();
+    }
+  }, [currentTime, activeTask, nextTask, minsLeft, isAlarmPlaying, pipActive, language]);
+
+  useEffect(() => {
+    return () => {
+      if (pipWindowRef.current) {
+        pipWindowRef.current.close();
+      }
+      if (alarmIntervalRef.current) {
+        clearInterval(alarmIntervalRef.current);
+      }
+      if (audioCtxRef.current) {
+        try {
+          audioCtxRef.current.close();
+        } catch (e) { /* ignore */ }
+      }
+    };
+  }, []);
+
+  // Helpers successfully declared above
 
   // Keep localStorage updated
   useEffect(() => {
@@ -186,7 +459,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
     if (activeTask && activeTask.id !== lastNotifiedTask) {
       setLastNotifiedTask(activeTask.id);
-      playNotificationChime();
+      startLoudAlarm();
 
       // Send HTML5 native notification
       if ("Notification" in window) {
@@ -446,12 +719,23 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
                 {/* Sound test button */}
                 <button
-                  onClick={playNotificationChime}
-                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100 transition-colors"
-                  title="Test notification sound"
+                  onClick={isAlarmPlaying ? stopLoudAlarm : startLoudAlarm}
+                  className={`p-1 rounded hover:bg-slate-800 transition-colors ${isAlarmPlaying ? "text-rose-400 animate-bounce" : "text-slate-400 hover:text-slate-100"}`}
+                  title={isAlarmPlaying ? "Stop Alarm" : "Test loud continuous alarm"}
                 >
                   <Volume2 className="h-3 w-3" />
                 </button>
+
+                {/* Document PiP trigger button */}
+                {"documentPictureInPicture" in window && (
+                  <button
+                    onClick={handleLaunchPip}
+                    className={`p-1 rounded hover:bg-slate-800 transition-colors ${pipActive ? "text-indigo-400 animate-pulse" : "text-slate-400 hover:text-slate-100"}`}
+                    title={pipActive ? "Close Always-on-Top Floating PiP Window" : "Launch Always-on-Top Floating PiP Window (ল্যাপটপের স্ক্রিনের ওপর ভাসমান রাখুন)"}
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </button>
+                )}
 
                 {/* Minimize button */}
                 <button
@@ -475,6 +759,22 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
             {/* Widget Body */}
             <div className="flex-1 p-3.5 flex flex-col justify-between overflow-y-auto space-y-3">
+              {/* Loud Alarm Active Alert */}
+              {isAlarmPlaying && (
+                <div className="p-3 rounded-xl bg-rose-500/25 border border-rose-500 text-white flex flex-col items-center space-y-2 animate-pulse">
+                  <span className="text-[10px] font-black uppercase tracking-widest flex items-center space-x-1.5">
+                    <span className="inline-block animate-bounce">🔔</span>
+                    <span>{language === "bn" ? "অ্যালার্ম বাজছে!" : "ALARM ACTIVE!"}</span>
+                  </span>
+                  <button
+                    onClick={stopLoudAlarm}
+                    className="w-full py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black tracking-wider transition-colors cursor-pointer border-none"
+                  >
+                    {language === "bn" ? "অ্যালার্ম বন্ধ করুন" : "SILENCE ALARM"}
+                  </button>
+                </div>
+              )}
+
               {/* CURRENT ACTIVE TASK SECTION */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
@@ -529,10 +829,20 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   <Clock className="h-2.5 w-2.5" />
                   <span>{currentTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
                 </span>
-                <span className="text-[9px] font-bold text-indigo-400 bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-900/30 flex items-center space-x-1">
-                  <Pin className="h-2.5 w-2.5" />
-                  <span>Draggable Widget</span>
-                </span>
+                {"documentPictureInPicture" in window ? (
+                  <button
+                    onClick={handleLaunchPip}
+                    className="text-[9px] font-bold text-indigo-400 hover:text-indigo-300 bg-indigo-950/40 hover:bg-indigo-950/70 px-2 py-0.5 rounded border border-indigo-900/30 flex items-center space-x-1 cursor-pointer transition-colors"
+                  >
+                    <Maximize2 className="h-2.5 w-2.5" />
+                    <span>{pipActive ? (language === "bn" ? "ভাসমান বন্ধ করুন" : "Close PiP") : (language === "bn" ? "স্ক্রিনের ওপরে রাখুন (PiP)" : "Float on Screen (PiP)")}</span>
+                  </button>
+                ) : (
+                  <span className="text-[9px] font-bold text-indigo-400 bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-900/30 flex items-center space-x-1">
+                    <Pin className="h-2.5 w-2.5" />
+                    <span>Draggable Widget</span>
+                  </span>
+                )}
               </div>
             </div>
 
