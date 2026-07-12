@@ -12,6 +12,7 @@ import { QuranWebsite } from "./components/QuranWebsite";
 import { FloatingAssistant } from "./components/FloatingAssistant";
 import { Calendar, BarChart3, Bot, AlertCircle, CheckCircle2 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import { sortScheduleByTime } from "./utils";
 
 export default function App() {
   // Localization state
@@ -45,6 +46,78 @@ export default function App() {
 
   // App routing tab
   const [activeTab, setActiveTab] = useState<"timeline" | "analytics" | "sensei">("timeline");
+
+  // Custom categories state persistent in localStorage
+  const [customCategories, setCustomCategories] = useState<string[]>(() => {
+    const saved = localStorage.getItem("boss_planner_custom_categories");
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const handleAddCustomCategory = (newCat: string) => {
+    if (newCat && !customCategories.includes(newCat)) {
+      const updated = [...customCategories, newCat];
+      setCustomCategories(updated);
+      localStorage.setItem("boss_planner_custom_categories", JSON.stringify(updated));
+    }
+  };
+
+  const handleDeleteCustomCategory = (catToDelete: string) => {
+    const updated = customCategories.filter((c) => c !== catToDelete);
+    setCustomCategories(updated);
+    localStorage.setItem("boss_planner_custom_categories", JSON.stringify(updated));
+    
+    // Reset any schedule items referencing this deleted category back to general
+    setSchedule((prev) =>
+      prev.map((item) =>
+        item.category === catToDelete ? { ...item, category: "general" as any } : item
+      )
+    );
+    triggerToast(
+      language === "bn"
+        ? "ক্যাটেগরি মুছে ফেলা হয়েছে!"
+        : language === "ja"
+        ? "カテゴリーを削除しました！"
+        : "Category deleted successfully!",
+      "success"
+    );
+  };
+
+  const handleEditCustomCategory = (oldCat: string, newCat: string) => {
+    const cleaned = newCat.trim();
+    if (!cleaned || oldCat === cleaned) return;
+    
+    // If the new category name is already in custom categories, don't allow duplicate
+    if (customCategories.includes(cleaned)) {
+      triggerToast(
+        language === "bn"
+          ? "এই ক্যাটেগরি ইতিমধ্যেই বিদ্যমান!"
+          : language === "ja"
+          ? "このカテゴリーは既に存在します！"
+          : "Category already exists!",
+        "error"
+      );
+      return;
+    }
+
+    const updated = customCategories.map((c) => (c === oldCat ? cleaned : c));
+    setCustomCategories(updated);
+    localStorage.setItem("boss_planner_custom_categories", JSON.stringify(updated));
+
+    // Update existing schedule items referencing the old category
+    setSchedule((prev) =>
+      prev.map((item) =>
+        item.category === oldCat ? { ...item, category: cleaned as any } : item
+      )
+    );
+    triggerToast(
+      language === "bn"
+        ? "ক্যাটেগরি সংশোধন করা হয়েছে!"
+        : language === "ja"
+        ? "カテゴリーを更新しました！"
+        : "Category renamed successfully!",
+      "success"
+    );
+  };
 
   // Custom modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -149,7 +222,7 @@ export default function App() {
       id: `task-${Date.now()}`,
       isCompleted: false,
     };
-    setSchedule((prev) => [...prev, item]);
+    setSchedule((prev) => sortScheduleByTime([...prev, item]));
     triggerToast(translations.taskCreatedSuccess, "success");
   };
 
@@ -272,6 +345,9 @@ export default function App() {
                       setSchedule={setSchedule}
                       translations={translations}
                       language={language}
+                      customCategories={customCategories}
+                      onDeleteCustomCategory={handleDeleteCustomCategory}
+                      onEditCustomCategory={handleEditCustomCategory}
                     />
                   </motion.div>
                 )}
@@ -333,6 +409,11 @@ export default function App() {
             onAddTask={handleAddTask}
             translations={translations}
             language={language}
+            customCategories={customCategories}
+            onAddCustomCategory={handleAddCustomCategory}
+            onDeleteCustomCategory={handleDeleteCustomCategory}
+            onEditCustomCategory={handleEditCustomCategory}
+            schedule={schedule}
           />
         )}
       </AnimatePresence>

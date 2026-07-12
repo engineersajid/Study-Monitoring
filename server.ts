@@ -107,6 +107,74 @@ app.post("/api/gemini", async (req, res) => {
   }
 });
 
+// Quran Arabic-to-Bangla Transliteration API
+app.post("/api/quran/transliterate", async (req, res) => {
+  try {
+    const { verses } = req.body;
+    if (!verses || !Array.isArray(verses)) {
+      return res.status(400).json({ error: "Invalid verses input" });
+    }
+
+    const key = process.env.GEMINI_API_KEY;
+    if (!key || key === "MY_GEMINI_API_KEY" || key.trim() === "") {
+      return res.status(200).json({
+        success: false,
+        error: "GEMINI_API_KEY is not configured on the server.",
+      });
+    }
+
+    const ai = getGenAI();
+    const batchSize = 35;
+    const batches: any[][] = [];
+    for (let i = 0; i < verses.length; i += batchSize) {
+      batches.push(verses.slice(i, i + batchSize));
+    }
+
+    const pronunciationMap: Record<number, string> = {};
+
+    await Promise.all(
+      batches.map(async (batch) => {
+        const versesInputText = batch.map(v => `[Verse ${v.number}]: ${v.arabic}`).join("\n");
+        const prompt = 
+          `Below is a list of Quranic Arabic verses. Please provide the precise Bangla pronunciation (transliteration/উচ্চারণ) for each verse.\n` +
+          `Maintain the exact format '[Verse number]: Bangla Pronunciation' for each verse. Do not include any translation, explanation, or extra text. Only return the Bangla pronunciation for each verse.\n\n` +
+          versesInputText;
+
+        const response = await ai.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: prompt,
+          config: {
+            temperature: 0.1,
+            systemInstruction: "You are an expert Quranic scholar. Transliterate Quranic Arabic text into Bengali pronunciation precisely, keeping the tajweed accurate. For each verse prefix, output exactly '[Verse number]: <Bangla pronunciation>'.",
+          }
+        });
+
+        const text = response.text || "";
+        const lines = text.split("\n");
+        lines.forEach(line => {
+          const match = line.match(/\[Verse\s+(\d+)\]:\s*(.+)/i);
+          if (match) {
+            const num = parseInt(match[1]);
+            const pronounce = match[2].trim();
+            pronunciationMap[num] = pronounce;
+          }
+        });
+      })
+    );
+
+    return res.json({
+      success: true,
+      pronunciations: pronunciationMap
+    });
+  } catch (error: any) {
+    console.error("Transliterate error:", error);
+    return res.status(200).json({
+      success: false,
+      error: error.message || "An unexpected error occurred during transliteration."
+    });
+  }
+});
+
 // Configure Vite or Static Asset Handling
 async function initializeServer() {
   if (process.env.NODE_ENV !== "production") {

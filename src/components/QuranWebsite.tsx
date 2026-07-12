@@ -93,13 +93,51 @@ export const QuranWebsite: React.FC<QuranWebsiteProps> = ({ onBack, language, th
             return {
               number: ayah.numberInSurah,
               arabic: ayah.text,
-              banglaPronounce: "অনলাইন সংস্করণে উচ্চারণ লোড করা হয়নি।",
+              banglaPronounce: "উচ্চারণ লোড হচ্ছে...",
               banglaMeaning: banglaData[index]?.text || "",
               englishMeaning: englishData[index]?.text || ""
             };
           });
 
           setFetchedVerses(verses);
+
+          // Fetch the accurate Bangla pronunciation from our Gemini server-side transliterator
+          try {
+            const transRes = await fetch("/api/quran/transliterate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                verses: verses.map(v => ({ number: v.number, arabic: v.arabic }))
+              })
+            });
+            const transData = await transRes.json();
+            if (transData.success && transData.pronunciations) {
+              setFetchedVerses(prev => {
+                if (!prev) return null;
+                return prev.map(v => ({
+                  ...v,
+                  banglaPronounce: transData.pronunciations[v.number] || "উচ্চারণ পাওয়া যায়নি"
+                }));
+              });
+            } else {
+              setFetchedVerses(prev => {
+                if (!prev) return null;
+                return prev.map(v => ({
+                  ...v,
+                  banglaPronounce: "উচ্চারণ লোড করতে ব্যর্থ (Gemini API Key missing or error)"
+                }));
+              });
+            }
+          } catch (e) {
+            console.error("Transliteration fetch error:", e);
+            setFetchedVerses(prev => {
+              if (!prev) return null;
+              return prev.map(v => ({
+                ...v,
+                banglaPronounce: "উচ্চারণ লোড করতে ব্যর্থ (নেটওয়ার্ক ত্রুটি)"
+              }));
+            });
+          }
         } else {
           throw new Error("Invalid response from Quran translation server.");
         }

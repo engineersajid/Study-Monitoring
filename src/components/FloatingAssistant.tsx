@@ -144,7 +144,11 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       // Clean up any old running alarm
       if (alarmIntervalRef.current) clearInterval(alarmIntervalRef.current);
       if (audioCtxRef.current) {
-        try { audioCtxRef.current.close(); } catch (e) {}
+        try {
+          if (audioCtxRef.current.state !== "closed") {
+            audioCtxRef.current.close().catch(() => {});
+          }
+        } catch (e) {}
         audioCtxRef.current = null;
       }
 
@@ -229,7 +233,9 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     }
     if (audioCtxRef.current) {
       try {
-        audioCtxRef.current.close();
+        if (audioCtxRef.current.state !== "closed") {
+          audioCtxRef.current.close().catch(() => {});
+        }
       } catch (e) { /* ignore */ }
       audioCtxRef.current = null;
     }
@@ -410,7 +416,9 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       }
       if (audioCtxRef.current) {
         try {
-          audioCtxRef.current.close();
+          if (audioCtxRef.current.state !== "closed") {
+            audioCtxRef.current.close().catch(() => {});
+          }
         } catch (e) { /* ignore */ }
       }
     };

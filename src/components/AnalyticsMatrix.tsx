@@ -271,6 +271,170 @@ export const AnalyticsMatrix: React.FC<AnalyticsMatrixProps> = ({
           })}
         </div>
       </div>
+
+      {/* Multitasking Synthesis & Cognitive Load Analysis Card */}
+      {(() => {
+        const parseTimeToMinutes = (timeStr: string): number => {
+          const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
+          if (!match) return 0;
+          let hr = parseInt(match[1]);
+          const mn = parseInt(match[2]);
+          const ampm = match[3].toUpperCase();
+          if (ampm === "PM" && hr < 12) hr += 12;
+          if (ampm === "AM" && hr === 12) hr = 0;
+          return hr * 60 + mn;
+        };
+
+        const overlaps: { task1: ScheduleItem; task2: ScheduleItem; overlapMinutes: number }[] = [];
+        for (let i = 0; i < schedule.length; i++) {
+          for (let j = i + 1; j < schedule.length; j++) {
+            const t1 = schedule[i];
+            const t2 = schedule[j];
+            const p1 = t1.time.split("-").map(p => p.trim());
+            const p2 = t2.time.split("-").map(p => p.trim());
+
+            if (p1.length === 2 && p2.length === 2) {
+              let s1 = parseTimeToMinutes(p1[0]);
+              let e1 = parseTimeToMinutes(p1[1]);
+              if (e1 < s1) e1 += 24 * 60;
+
+              let s2 = parseTimeToMinutes(p2[0]);
+              let e2 = parseTimeToMinutes(p2[1]);
+              if (e2 < s2) e2 += 24 * 60;
+
+              const startOverlap = Math.max(s1, s2);
+              const endOverlap = Math.min(e1, e2);
+
+              if (startOverlap < endOverlap) {
+                overlaps.push({
+                  task1: t1,
+                  task2: t2,
+                  overlapMinutes: endOverlap - startOverlap
+                });
+              }
+            }
+          }
+        }
+
+        const totalOverlapMinutes = overlaps.reduce((sum, item) => sum + item.overlapMinutes, 0);
+
+        // Determine cognitive switching load status
+        let cognitiveLoadStatus = "Optimal Focus";
+        let cognitiveLoadStatusBn = "অনুকূল ফোকাস";
+        let cognitiveLoadStatusJa = "最適な集中状態";
+        let statusColor = "text-emerald-400 bg-emerald-500/10 border-emerald-500/25";
+
+        if (totalOverlapMinutes > 0 && totalOverlapMinutes <= 60) {
+          cognitiveLoadStatus = "Moderate Multitasking";
+          cognitiveLoadStatusBn = "মাঝারি মাল্টিটাস্কিং";
+          cognitiveLoadStatusJa = "標準マルチタスク";
+          statusColor = "text-amber-400 bg-amber-500/10 border-amber-500/25";
+        } else if (totalOverlapMinutes > 60) {
+          cognitiveLoadStatus = "High Context Switching Load";
+          cognitiveLoadStatusBn = "উচ্চ কনটেক্সট স্যুইচিং লোড";
+          cognitiveLoadStatusJa = "高度な文脈切り替え負荷";
+          statusColor = "text-rose-400 bg-rose-500/10 border-rose-500/25";
+        }
+
+        return (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl space-y-6">
+            <div>
+              <h3 className="font-sans text-base font-bold text-white flex items-center space-x-2">
+                <TrendingUp className="h-5 w-5 text-amber-400" />
+                <span>
+                  {language === "bn"
+                    ? "মাল্টিটাস্কিং ও ব্রেইন লোড বিশ্লেষণ"
+                    : language === "ja"
+                    ? "マルチタスクと認知負荷分析"
+                    : "Multitasking & Cognitive Load Analysis"}
+                </span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                {language === "bn"
+                  ? "একই সময়ে একাধিক কাজ চলার বিশ্লেষণ এবং মনোযোগের গভীরতা পর্যবেক্ষণ।"
+                  : language === "ja"
+                  ? "重複時間と同時進行プロセスから集中密度と脳の認知負荷を分析します。"
+                  : "Analyse of simultaneous tasks running and active context switching load."}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="rounded-xl border border-slate-800/80 bg-slate-950/40 p-4">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                  {language === "bn" ? "ওভারল্যাপ সেশন" : language === "ja" ? "重複セッション" : "Overlap Sessions"}
+                </span>
+                <span className="text-2xl font-mono font-extrabold text-white block mt-1.5">
+                  {overlaps.length}
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-slate-800/80 bg-slate-950/40 p-4">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                  {language === "bn" ? "মোট ওভারল্যাপ সময়" : language === "ja" ? "合計重複時間" : "Total Overlap Duration"}
+                </span>
+                <span className="text-2xl font-mono font-extrabold text-white block mt-1.5">
+                  {totalOverlapMinutes} <span className="text-xs text-slate-500 font-sans">mins</span>
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-slate-800/80 bg-slate-950/40 p-4 flex flex-col justify-between">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                  {language === "bn" ? "কগনিটিভ লোড অবস্থা" : language === "ja" ? "脳の認知負荷状態" : "Cognitive Load State"}
+                </span>
+                <span className={`inline-block rounded-lg border px-2.5 py-1 text-center font-bold text-xs mt-2 truncate ${statusColor}`}>
+                  {language === "bn" ? cognitiveLoadStatusBn : language === "ja" ? cognitiveLoadStatusJa : cognitiveLoadStatus}
+                </span>
+              </div>
+            </div>
+
+            {overlaps.length > 0 ? (
+              <div className="space-y-3">
+                <p className="text-xs font-bold text-slate-300">
+                  {language === "bn" ? "ওভারল্যাপ করা কাজের বিবরণী:" : language === "ja" ? "重複タスクサマリー:" : "Simultaneous Task Summary:"}
+                </p>
+                <div className="space-y-2.5 max-h-[220px] overflow-y-auto pr-2">
+                  {overlaps.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-slate-800/50 bg-slate-950/20 p-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
+                          <span className="text-xs font-bold text-indigo-400 bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20">
+                            {item.task1.title}
+                          </span>
+                          <span className="text-[10px] font-black text-slate-500">➕</span>
+                          <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                            {item.task2.title}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 font-mono">
+                          {item.task1.time} & {item.task2.time}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono text-xs font-bold text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
+                          {language === "bn" ? `${item.overlapMinutes} মিনিট ওভারল্যাপ` : language === "ja" ? `${item.overlapMinutes}分 重複` : `${item.overlapMinutes} min Overlap`}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center">
+                <p className="text-xs text-slate-500">
+                  {language === "bn"
+                    ? "কোন সক্রিয় ওভারল্যাপ বা মাল্টিটাস্কিং নেই। সর্বোচ্চ ফোকাস বজায় রয়েছে।"
+                    : language === "ja"
+                    ? "重複するタスクはありません。高い集中維持状態が保たれています。"
+                    : "No overlapping tasks scheduled. Perfect single-tasking efficiency is maintained."}
+                </p>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };

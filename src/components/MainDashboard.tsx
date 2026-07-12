@@ -49,42 +49,36 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
     return 5;
   });
 
-  const [spineSecondsLeft, setSpineSecondsLeft] = useState<number>(() => {
-    const saved = localStorage.getItem("spine_seconds_left");
-    if (saved !== null) {
-      const secs = parseInt(saved, 10);
-      return isNaN(secs) ? 45 * 60 : secs;
-    }
-    return 45 * 60;
-  });
-
   const [isSpineTimerActive, setIsSpineTimerActive] = useState<boolean>(() => {
     const saved = localStorage.getItem("is_spine_timer_active");
     return saved !== null ? saved === "true" : true;
   });
 
-  // Calculate elapsed time in real life when tab was closed or reloaded
-  useEffect(() => {
+  const [spineSecondsLeft, setSpineSecondsLeft] = useState<number>(() => {
+    const savedSecondsStr = localStorage.getItem("spine_seconds_left");
     const lastTimestampStr = localStorage.getItem("spine_last_timestamp");
     const savedActive = localStorage.getItem("is_spine_timer_active") !== "false";
-    if (lastTimestampStr && savedActive) {
+
+    let secs = 45 * 60;
+    if (savedSecondsStr !== null) {
+      const parsedSecs = parseInt(savedSecondsStr, 10);
+      if (!isNaN(parsedSecs)) {
+        secs = parsedSecs;
+      }
+    }
+
+    if (savedActive && lastTimestampStr !== null) {
       const lastTime = parseInt(lastTimestampStr, 10);
       if (!isNaN(lastTime)) {
         const now = Date.now();
         const elapsedSecs = Math.floor((now - lastTime) / 1000);
         if (elapsedSecs > 0) {
-          setSpineSecondsLeft((prev) => {
-            let nextVal = prev - elapsedSecs;
-            if (nextVal <= 0) {
-              // Time expired while page was closed
-              return 0;
-            }
-            return nextVal;
-          });
+          secs = Math.max(0, secs - elapsedSecs);
         }
       }
     }
-  }, []);
+    return secs;
+  });
 
   // Update Clock every second
   useEffect(() => {
@@ -123,24 +117,38 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         audioCtx.resume();
       }
 
-      // Elegant arpeggio: C5 -> E5 -> G5 -> C6
-      const notes = [523.25, 659.25, 783.99, 1046.50];
-      notes.forEach((freq, idx) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
+      // 1. First, try to play a beautiful soft bell sound from an online URL
+      const bellAudio = new Audio("https://assets.mixkit.co/active_storage/sfx/2568/2568-84.wav");
+      bellAudio.volume = 0.65;
+      bellAudio.play().then(() => {
+        console.log("Beautiful online bell played successfully!");
+      }).catch((err) => {
+        console.log("Online audio blocked/failed, playing rich synthetic meditation bell:", err);
         
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, audioCtx.currentTime + idx * 0.12);
+        // 2. Play our super lush, beautiful synthetic bell chord fallback
+        // Ethereal Zen Bell Chord: C5 (523.25), G5 (783.99), C6 (1046.50), E6 (1318.51)
+        const freqs = [523.25, 783.99, 1046.50, 1318.51];
+        const now = audioCtx.currentTime;
         
-        gain.gain.setValueAtTime(0, audioCtx.currentTime + idx * 0.12);
-        gain.gain.linearRampToValueAtTime(0.12, audioCtx.currentTime + idx * 0.12 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + idx * 0.12 + 0.6);
-        
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        
-        osc.start(audioCtx.currentTime + idx * 0.12);
-        osc.stop(audioCtx.currentTime + idx * 0.12 + 0.65);
+        freqs.forEach((freq, idx) => {
+          const oscNode = audioCtx.createOscillator();
+          const gainNode = audioCtx.createGain();
+          
+          // Use triangle/sine mix for warmth and realistic metallic harmonics
+          oscNode.type = idx % 2 === 0 ? "sine" : "triangle";
+          oscNode.frequency.setValueAtTime(freq, now + idx * 0.05);
+          
+          // Gentle attack rise, beautiful long slow decay
+          gainNode.gain.setValueAtTime(0, now + idx * 0.05);
+          gainNode.gain.linearRampToValueAtTime(0.08, now + idx * 0.05 + 0.08);
+          gainNode.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.05 + 2.5); // long 2.5s decay!
+          
+          oscNode.connect(gainNode);
+          gainNode.connect(audioCtx.destination);
+          
+          oscNode.start(now + idx * 0.05);
+          oscNode.stop(now + idx * 0.05 + 2.6);
+        });
       });
     } catch (e) {
       console.log("Audio alert ignored:", e);
@@ -209,7 +217,7 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
   };
 
   // Time conversion & matching logic
-  const getActiveTask = (): ScheduleItem | null => {
+  const getActiveTasks = (): ScheduleItem[] => {
     // Current minutes since midnight
     const currentHour = currentTime.getHours();
     const currentMin = currentTime.getMinutes();
@@ -226,6 +234,8 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
       if (ampm === "AM" && hr === 12) hr = 0;
       return hr * 60 + mn;
     };
+
+    const activeList: ScheduleItem[] = [];
 
     for (const item of schedule) {
       const parts = item.time.split("-").map((p) => p.trim());
@@ -244,14 +254,65 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
         }
 
         if (adjustedCurrentMins >= startMins && adjustedCurrentMins < endMins) {
-          return item;
+          activeList.push(item);
         }
       }
     }
-    return null;
+    return activeList;
   };
 
-  const activeTask = getActiveTask();
+  const getSimultaneousOverlapMinutes = (tasks: ScheduleItem[]): number => {
+    if (tasks.length < 2) return 0;
+    
+    const parseTimeToMinutes = (timeStr: string): number => {
+      const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)/i);
+      if (!match) return 0;
+      let hr = parseInt(match[1]);
+      const mn = parseInt(match[2]);
+      const ampm = match[3].toUpperCase();
+      if (ampm === "PM" && hr < 12) hr += 12;
+      if (ampm === "AM" && hr === 12) hr = 0;
+      return hr * 60 + mn;
+    };
+
+    let maxStart = -1;
+    let minEnd = 99999;
+
+    for (const t of tasks) {
+      const parts = t.time.split("-").map(p => p.trim());
+      if (parts.length === 2) {
+        const start = parseTimeToMinutes(parts[0]);
+        let end = parseTimeToMinutes(parts[1]);
+        if (end < start) end += 24 * 60;
+        
+        if (start > maxStart) maxStart = start;
+        if (end < minEnd) minEnd = end;
+      }
+    }
+
+    if (maxStart < minEnd) {
+      return minEnd - maxStart;
+    }
+    return 0;
+  };
+
+  const activeTasks = getActiveTasks();
+  const activeTask = activeTasks[0] || null;
+
+  // Active task tracker to reset timer ONLY when switching to a NEW task
+  useEffect(() => {
+    if (activeTask) {
+      const savedTaskId = localStorage.getItem("spine_active_task_id");
+      if (savedTaskId !== activeTask.id) {
+        // New task started! Reset timer dynamically to match a fresh session
+        localStorage.setItem("spine_active_task_id", activeTask.id);
+        setSpineTimerMode("work");
+        setSpineSecondsLeft(45 * 60);
+        setIsSpineTimerActive(true);
+      }
+    }
+  }, [activeTask?.id]);
+
   const countdownFormatted = formatCountdown(spineSecondsLeft);
 
   const currentQuote: Quote = MOTIVATIONAL_QUOTES[quoteIndex];
@@ -282,16 +343,59 @@ export const MainDashboard: React.FC<MainDashboardProps> = ({
           </div>
 
           <div className="space-y-2 py-2">
-            {activeTask ? (
+            {activeTasks.length > 1 ? (
+              <div className="space-y-3">
+                {/* Multitasking header */}
+                <div className="flex items-center space-x-1.5 text-amber-400 animate-pulse">
+                  <span className="text-xs font-bold font-mono">
+                    ⚠️ {language === "bn" ? "মাল্টিটাস্কিং সক্রিয়" : language === "ja" ? "マルチタスク進行中" : "Multitasking Active"}
+                  </span>
+                </div>
+                
+                {/* Overlap time display */}
+                {(() => {
+                  const overlapMins = getSimultaneousOverlapMinutes(activeTasks);
+                  if (overlapMins > 0) {
+                    return (
+                      <p className="text-[10px] font-mono font-bold text-slate-300 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20 inline-block">
+                        {language === "bn"
+                          ? `যুগপৎ ওভারল্যাপ সময়: ${overlapMins} মিনিট`
+                          : language === "ja"
+                          ? `同時重複時間: ${overlapMins}分`
+                          : `Simultaneous Overlap: ${overlapMins} mins`}
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
+
+                {/* List of active tasks */}
+                <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1">
+                  {activeTasks.map((task) => (
+                    <div key={task.id} className="border-l-2 border-indigo-500 pl-2.5 py-0.5 space-y-0.5">
+                      <span className="font-mono text-[10px] text-indigo-400 block font-semibold">
+                        {task.time}
+                      </span>
+                      <h5 className="font-sans text-xs font-bold text-white leading-tight">
+                        {task.title}
+                      </h5>
+                      <span className="inline-block rounded-full bg-slate-950 border border-slate-800 px-1.5 py-0.2 text-[8px] text-slate-400 capitalize font-medium">
+                        {translations[`cat_${task.category}`] || task.category}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : activeTasks.length === 1 ? (
               <div className="space-y-2">
                 <span className="font-mono text-xs font-semibold text-indigo-400">
-                  {activeTask.time}
+                  {activeTasks[0].time}
                 </span>
                 <h4 className="font-sans text-lg font-extrabold text-white leading-snug tracking-tight">
-                  {activeTask.title}
+                  {activeTasks[0].title}
                 </h4>
                 <div className="inline-flex items-center rounded-full bg-slate-950 border border-slate-800 px-2 py-0.5 text-[9px] font-bold text-slate-400 capitalize">
-                  {translations[`cat_${activeTask.category}`]}
+                  {translations[`cat_${activeTasks[0].category}`]}
                 </div>
               </div>
             ) : (
